@@ -1,0 +1,209 @@
+<%+header%>
+
+<h2 name="content"><%:Device SSH Keys%></h2>
+<p class="cbi-value-description">
+	<%:The device generates its own key pair. The private key is kept in RAM, shown once, then deleted; only the public key stays on the device.%>
+</p>
+
+<% if msg then %>
+	<div class="alert-message <%= msg == "badpw" and "warning" or "notice" %>">
+		<%=pcdata(msgtext or msg)%>
+	</div>
+<% end %>
+
+<% if revealed and #revealed > 0 then %>
+<div class="cbi-section">
+	<h3><%:Private key (shown once)%></h3>
+	<div class="cbi-section-node">
+		<div class="cbi-value">
+			<div class="cbi-value-field">
+				<div class="cbi-value-description">
+					<%:This key has already been deleted from the device. Save it now; there is no second chance.%>
+				</div>
+				<textarea class="cbi-input-text" rows="10" style="width:100%;font-family:monospace" readonly="readonly"><%=pcdata(revealed)%></textarea>
+			</div>
+		</div>
+	</div>
+</div>
+<% end %>
+
+<div class="cbi-section">
+	<h3><%:Status%></h3>
+	<div class="cbi-section-node">
+		<div class="cbi-value">
+			<label class="cbi-value-title"><%:State%></label>
+			<div class="cbi-value-field">
+				<% if state == "pending" then %>
+					<span class="label warning"><%:Waiting for claim%></span>
+				<% elseif state == "claimed" or state == "active" then %>
+					<span class="label success"><%:In use%></span>
+				<% else %>
+					<span class="label"><%:Not generated%></span>
+				<% end %>
+				<div class="cbi-value-description">
+					<% if state == "pending" then %><%:Key generated, waiting to be claimed%>
+					<% elseif state == "claimed" or state == "active" then %><%:Claimed (device keeps only the public key)%>
+					<% else %><%:No key generated yet%><% end %>
+				</div>
+			</div>
+		</div>
+		<div class="cbi-value">
+			<label class="cbi-value-title"><%:Fingerprint%></label>
+			<div class="cbi-value-field"><code><%=pcdata(fingerprint ~= "" and fingerprint or "-")%></code></div>
+		</div>
+		<div class="cbi-value">
+			<label class="cbi-value-title"><%:Created%></label>
+			<div class="cbi-value-field"><%=pcdata(created ~= "" and created or "-")%></div>
+		</div>
+		<div class="cbi-value">
+			<label class="cbi-value-title"><%:Authorized keys%></label>
+			<div class="cbi-value-field"><%=pcdata(nkeys)%></div>
+		</div>
+		<div class="cbi-value">
+			<label class="cbi-value-title"><%:Password login%></label>
+			<div class="cbi-value-field"><% if pwauth == "0" then %><%:disabled%><% else %><%:enabled%><% end %></div>
+		</div>
+	</div>
+</div>
+
+<div class="cbi-section">
+	<h3><%:Device key pair%></h3>
+	<div class="cbi-section-node">
+		<div class="cbi-value">
+			<div class="cbi-value-field">
+				<div class="cbi-value-description"><%:Generating replaces the previous device key; manually added keys are kept.%></div>
+			</div>
+		</div>
+		<form method="post" action="">
+			<input type="hidden" name="token" value="<%=pcdata(token)%>" />
+			<input type="hidden" name="action" value="gen" />
+			<div class="cbi-value">
+				<label class="cbi-value-title"><%:Root password%></label>
+				<div class="cbi-value-field">
+					<input type="password" class="cbi-input-password" name="password" autocomplete="current-password" />
+					<div class="cbi-value-description"><%:Required so a hijacked session cannot silently replace the key.%></div>
+				</div>
+			</div>
+			<div class="cbi-page-actions">
+				<input type="submit" class="cbi-button cbi-button-action" value="<%:Generate new key pair%>" />
+			</div>
+		</form>
+		<% if state ~= "fresh" then %>
+		<form method="post" action="" onsubmit="return confirm('<%:Revoke the device key? Manual keys are not touched.%>')">
+			<input type="hidden" name="token" value="<%=pcdata(token)%>" />
+			<input type="hidden" name="action" value="revoke" />
+			<div class="cbi-value">
+				<label class="cbi-value-title"><%:Root password%></label>
+				<div class="cbi-value-field">
+					<input type="password" class="cbi-input-password" name="password" autocomplete="current-password" />
+				</div>
+			</div>
+			<div class="cbi-page-actions">
+				<input type="submit" class="cbi-button cbi-button-reset" value="<%:Revoke device key%>" />
+			</div>
+		</form>
+		<% end %>
+	</div>
+</div>
+
+<div class="cbi-section">
+	<h3><%:Claim private key%></h3>
+	<div class="cbi-section-node">
+		<% if pending then %>
+		<form method="post" action="">
+			<input type="hidden" name="token" value="<%=pcdata(token)%>" />
+			<input type="hidden" name="action" value="claim" />
+			<div class="cbi-value">
+				<label class="cbi-value-title"><%:Root password%></label>
+				<div class="cbi-value-field">
+					<input type="password" class="cbi-input-password" name="password" autocomplete="current-password" />
+					<div class="cbi-value-description"><%:The private key lives in RAM only and is deleted the moment it is shown.%></div>
+				</div>
+			</div>
+			<div class="cbi-page-actions">
+				<input type="submit" class="cbi-button cbi-button-apply" value="<%:Show private key once%>" />
+			</div>
+		</form>
+		<% else %>
+		<div class="cbi-value">
+			<div class="cbi-value-field">
+				<div class="cbi-value-description">
+					<%:There is no pending private key. Generate one first, then claim it immediately.%>
+					<%:After the key has been claimed it can never be exported again. Generate a new pair if it was lost.%>
+				</div>
+			</div>
+		</div>
+		<% end %>
+	</div>
+</div>
+
+<div class="cbi-section">
+	<h3><%:Manual public keys%></h3>
+	<div class="cbi-section-node">
+		<form method="post" action="">
+			<input type="hidden" name="token" value="<%=pcdata(token)%>" />
+			<input type="hidden" name="action" value="savekeys" />
+			<div class="cbi-value">
+				<label class="cbi-value-title"><%:Authorized keys%></label>
+				<div class="cbi-value-field">
+					<textarea class="cbi-input-text" name="keys" rows="8" style="width:100%;font-family:monospace"><%=pcdata(keys)%></textarea>
+					<div class="cbi-value-description"><%:One key per line, same format as the stock SSH-Keys page.%></div>
+				</div>
+			</div>
+			<div class="cbi-value">
+				<label class="cbi-value-title"><%:Root password%></label>
+				<div class="cbi-value-field"><input type="password" class="cbi-input-password" name="password" autocomplete="current-password" /></div>
+			</div>
+			<div class="cbi-page-actions">
+				<input type="submit" class="cbi-button cbi-button-save" value="<%:Save keys%>" />
+			</div>
+		</form>
+	</div>
+</div>
+
+<div class="cbi-section">
+	<h3><%:How to use%></h3>
+	<div class="cbi-section-node">
+		<div class="cbi-value">
+			<div class="cbi-value-field">
+				<ol style="margin:0;padding-left:1.3em;line-height:1.8">
+					<li><%:Generate a key pair, then claim the private key (shown once).%></li>
+					<li><%:Save it locally and run chmod 600.%></li>
+					<li><%:Log in with:%> <code>ssh -i id_ed25519<% if sshport ~= "22" then %> -p <%=sshport%><% end %> root@&lt;router&gt;</code></li>
+					<li><%:The device keeps only the public key; it cannot hand the private key out again.%></li>
+				</ol>
+			</div>
+		</div>
+	</div>
+</div>
+
+<div class="cbi-section">
+	<h3><%:About%></h3>
+	<div class="cbi-section-node">
+		<div class="cbi-value">
+			<label class="cbi-value-title"><%:Version%></label>
+			<div class="cbi-value-field"><%=pcdata(appver)%></div>
+		</div>
+		<div class="cbi-value">
+			<label class="cbi-value-title"><%:License%></label>
+			<div class="cbi-value-field">MIT</div>
+		</div>
+		<div class="cbi-value">
+			<label class="cbi-value-title"><%:Source code%></label>
+			<div class="cbi-value-field"><a href="https://github.com/yimgruui/luci-app-device-key" target="_blank" rel="noopener">yimgruui/luci-app-device-key</a></div>
+		</div>
+		<div class="cbi-value">
+			<label class="cbi-value-title"><%:Requires%></label>
+			<div class="cbi-value-field">dropbear, openssh-keygen, openssl-util, luci-compat</div>
+		</div>
+		<div class="cbi-value">
+			<div class="cbi-value-field">
+				<div class="cbi-value-description">
+					<%:Keys are generated on the device with ssh-keygen; nothing is sent anywhere. The private key never touches flash.%>
+				</div>
+			</div>
+		</div>
+	</div>
+</div>
+
+<%+footer%>
