@@ -26,35 +26,85 @@ MARKER="device-key@"
 umask 077
 
 ensure_dirs() {
-	mkdir -p "$KEYDIR" "$STATEDIR"
-	chmod 700 "$KEYDIR" "$STATEDIR"
-	[ -e "$AUTH" ] || : >"$AUTH"
-	chmod 600 "$AUTH"
+	mkdir -p "$KEYDIR" "$STATEDIR" || return 1
+	chmod 700 "$KEYDIR" "$STATEDIR" || return 1
+	[ -e "$AUTH" ] || : >"$AUTH" || return 1
+	chmod 600 "$AUTH" || return 1
 }
 
 drop_our_keys() {
 	# 只删注释里带 device-key@ 的行，手动粘贴的公钥原样保留
 	[ -e "$AUTH" ] || return 0
-	grep -v "$MARKER" "$AUTH" >"$AUTH.tmp" 2>/dev/null || : >"$AUTH.tmp"
-	cat "$AUTH.tmp" >"$AUTH"
-	rm -f "$AUTH.tmp"
+	local tmp
+	tmp="${AUTH}.tmp.$$"
+	if ! (set -C; : >"$tmp") 2>/dev/null; then return 1; fi
+	filter_manual_keys <"$AUTH" >>"$tmp" || { rm -f "$tmp"; return 1; }
+	chmod 600 "$tmp" || { rm -f "$tmp"; return 1; }
+	mv -f "$tmp" "$AUTH" || { rm -f "$tmp"; return 1; }
+}
+
+filter_manual_keys() {
+	awk -v marker="$MARKER" '
+		/^[[:space:]]*#/ { print; next }
+		{
+			for (i = 1; i < NF; i++) {
+				if ($i ~ /^(ssh-|ecdsa-sha2-|sk-)/ && $(i + 1) ~ /^[A-Za-z0-9+\/]+=*$/) {
+					if ($(i + 2) ~ ("^" marker)) next
+					break
+				}
+			}
+			print
+		}
+	'
+}
+
+count_our_keys() {
+	awk -v marker="$MARKER" '
+		/^[[:space:]]*#/ { next }
+		{
+			for (i = 1; i < NF; i++) {
+				if ($i ~ /^(ssh-|ecdsa-sha2-|sk-)/ && $(i + 1) ~ /^[A-Za-z0-9+\/]+=*$/) {
+					if ($(i + 2) ~ ("^" marker)) count++
+					break
+				}
+			}
+		}
+		END { print count + 0 }
+	'
+}
+
+write_authorized_with_new_key() {
+	local tmp
+	tmp="${AUTH}.tmp.$$"
+	if ! (set -C; : >"$tmp") 2>/dev/null; then return 1; fi
+	filter_manual_keys <"$AUTH" >>"$tmp" || { rm -f "$tmp"; return 1; }
+	cat "$PRIV.pub" >>"$tmp" || { rm -f "$tmp"; return 1; }
+	chmod 600 "$tmp" || { rm -f "$tmp"; return 1; }
+	mv -f "$tmp" "$AUTH" || { rm -f "$tmp"; return 1; }
 }
 
 cmd_gen() {
-	ensure_dirs
-	rm -f "$PRIV" "$PRIV.pub"
+	ensure_dirs || { echo "cannot prepare key directories" >&2; exit 1; }
+	rm -f "$PRIV" "$PRIV.pub" || { echo "cannot remove previous key" >&2; exit 1; }
 	ssh-keygen -q -t ed25519 -N '' -C "${MARKER}$(cat /proc/sys/kernel/hostname)" \
 		-f "$PRIV" >/dev/null 2>&1 || {
 		echo "ssh-keygen failed" >&2
 		exit 1
 	}
-	drop_our_keys
-	cat "$PRIV.pub" >>"$AUTH"
-	cp "$PRIV.pub" "$PUBFILE"
+	fingerprint=$(ssh-keygen -lf "$PRIV.pub" 2>/dev/null | awk '{print $2}')
+	[ -n "$fingerprint" ] || { echo "cannot read generated fingerprint" >&2; exit 1; }
+	local pub_tmp meta_tmp
+	pub_tmp="${PUBFILE}.tmp.$$"
+	meta_tmp="${META}.tmp.$$"
+	cp "$PRIV.pub" "$pub_tmp" || { rm -f "$pub_tmp"; echo "cannot save public key" >&2; exit 1; }
 	{
 		echo "created=$(date -u +%Y-%m-%dT%H:%M:%SZ)"
-		echo "fingerprint=$(ssh-keygen -lf "$PRIV.pub" | awk '{print $2}')"
-	} >"$META"
+		echo "fingerprint=$fingerprint"
+	} >"$meta_tmp" || { rm -f "$pub_tmp" "$meta_tmp"; echo "cannot save metadata" >&2; exit 1; }
+	chmod 600 "$pub_tmp" "$meta_tmp" || { rm -f "$pub_tmp" "$meta_tmp"; echo "cannot secure metadata" >&2; exit 1; }
+	write_authorized_with_new_key || { rm -f "$pub_tmp" "$meta_tmp"; echo "cannot update authorized_keys" >&2; exit 1; }
+	mv -f "$pub_tmp" "$PUBFILE" || { rm -f "$pub_tmp" "$meta_tmp"; echo "cannot install public key" >&2; exit 1; }
+	mv -f "$meta_tmp" "$META" || { rm -f "$meta_tmp"; echo "cannot install metadata" >&2; exit 1; }
 	echo "generated"
 }
 
@@ -69,7 +119,7 @@ cmd_status() {
 	[ -e "$AUTH" ] && keys=$(grep -c . "$AUTH" 2>/dev/null || echo 0)
 	# 状态目录可能在「保留配置升级」时没被带过来（/etc/sysupgrade.conf 里没有它）：
 	# 只要 authorized_keys 里还有我们写的行，就说明本机钥匙仍然有效，别显示成「未生成」。
-	[ -e "$AUTH" ] && ours=$(grep -c "^[^#].*$MARKER" "$AUTH" 2>/dev/null || echo 0)
+	[ -e "$AUTH" ] && ours=$(count_our_keys <"$AUTH")
 	[ "$state" = fresh ] && [ "${ours:-0}" -gt 0 ] && state=active
 	echo "state=$state"
 	echo "pending=$pending"
@@ -84,14 +134,14 @@ cmd_claim() {
 		echo "no pending key" >&2
 		exit 2
 	fi
-	cat "$PRIV"
-	rm -f "$PRIV"
+	cat "$PRIV" || { echo "cannot read pending key" >&2; exit 1; }
+	rm -f "$PRIV" || { echo "cannot remove claimed key" >&2; exit 1; }
 	echo "claimed" >&2
 }
 
 cmd_revoke() {
-	drop_our_keys
-	rm -f "$PRIV" "$PRIV.pub" "$PUBFILE" "$META"
+	drop_our_keys || { echo "cannot update authorized_keys" >&2; exit 1; }
+	rm -f "$PRIV" "$PRIV.pub" "$PUBFILE" "$META" || { echo "cannot remove device key" >&2; exit 1; }
 	echo "revoked"
 }
 
@@ -100,10 +150,16 @@ cmd_getkeys() {
 }
 
 cmd_setkeys() {
-	ensure_dirs
-	cat >"$AUTH.tmp"
-	chmod 600 "$AUTH.tmp"
-	mv "$AUTH.tmp" "$AUTH"
+	ensure_dirs || { echo "cannot prepare key directories" >&2; exit 1; }
+	local tmp
+	tmp="${AUTH}.tmp.$$"
+	if ! (set -C; cat >"$tmp"); then
+		rm -f "$tmp"
+		echo "cannot write temporary authorized_keys" >&2
+		exit 1
+	fi
+	chmod 600 "$tmp" || { rm -f "$tmp"; echo "cannot secure authorized_keys" >&2; exit 1; }
+	mv -f "$tmp" "$AUTH" || { rm -f "$tmp"; echo "cannot install authorized_keys" >&2; exit 1; }
 	echo "saved"
 }
 
@@ -121,7 +177,6 @@ cmd_checkpw() {
 
 	case "$hash" in
 		'$'*) ;;
-		'')   exit 0 ;;	# 空密码：没有可校验的口令，放行
 		*)    exit 1 ;;
 	esac
 
@@ -132,6 +187,17 @@ cmd_checkpw() {
 	case "$alg" in
 		1|5|6) ;;
 		*) exit 1 ;;
+	esac
+
+	# OpenSSL expects rounds=NNNN$salt as one salt value for SHA-256/512 crypt.
+	case "$alg:$salt" in
+		5:rounds=*|6:rounds=*)
+			rounds=${salt#rounds=}
+			case "$rounds" in ''|*[!0-9]*) exit 1 ;; esac
+			salt_part=$(printf '%s' "$hash" | cut -d'$' -f4)
+			[ -n "$salt_part" ] || exit 1
+			salt="rounds=${rounds}\$${salt_part}"
+			;;
 	esac
 
 	calc=$(printf '%s\n' "$pw" | openssl passwd "-$alg" -salt "$salt" -stdin 2>/dev/null)

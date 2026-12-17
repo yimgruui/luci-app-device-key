@@ -27,10 +27,22 @@ local MSG = {
 	badpw     = _("Wrong password, nothing changed."),
 	nopending = _("No pending private key on this device."),
 	badkeys   = _("Could not update authorized_keys."),
+	pwtempfailed = _("Could not securely prepare the password check."),
+	actionfailed = _("The operation failed. Check available storage and system logs."),
 }
 
 local function run(arg)
 	return sys.exec(string.format("%s %s 2>/dev/null", HELPER, arg)) or ""
+end
+
+local function run_claim()
+	return sys.exec(HELPER .. " claim 2>&1") or ""
+end
+
+local function run_successfully(arg)
+	local rc = sys.call(string.format("%s %s >/dev/null 2>&1", HELPER, arg))
+	-- Lua 5.1 returns an exit code; newer Lua runtimes may return true on success.
+	return rc == 0 or rc == true
 end
 
 -- 已安装的包版本：读 apk / opkg 的数据库，取不到就显示 unknown
@@ -63,7 +75,12 @@ local function dropbear_port()
 	local p = io.popen("uci -q get dropbear.@dropbear[0].Port 2>/dev/null")
 	local port = p and (p:read("*l") or "") or ""
 	if p then p:close() end
-	if port == "" then port = "22" end
+	local number = tonumber(port)
+	if not number or number < 1 or number > 65535 or number % 1 ~= 0 then
+		port = "22"
+	else
+		port = tostring(number)
+	end
 	return port
 end
 
@@ -84,21 +101,31 @@ local function password_login_enabled(st)
 	return not (v == "0" or v == "off" or v == "false" or v == "no" or v == "disabled")
 end
 
--- 用 openssl passwd 校验 root 密码：密码经 0600 临时文件传给 helper，
+-- 用 openssl passwd 校验 root 密码：以 O_EXCL 创建 0600 临时文件，
 -- 不出现在命令行（ps 可见）里，helper 读完立即删除。
 local function check_password(pw)
 	if not pw or pw == "" then return false end
 
-	local tmp = string.format("/tmp/.dk-pw-%d-%d", os.time(), math.random(1000000))
-	local f = nixio.open(tmp, "w", "600")
-	if not f then return false end
-	f:write(pw)
-	f:close()
+	local flags = nixio.open_flags("wronly", "creat", "excl")
+	local tmp, f
+	for attempt = 1, 8 do
+		tmp = string.format("/tmp/.dk-pw-%d-%d-%d", os.time(), math.random(1000000), attempt)
+		f = nixio.open(tmp, flags, "600")
+		if f then break end
+	end
+	if not f then return false, "temporary" end
+
+	local written = f:write(pw)
+	local closed = f:close()
+	if written ~= #pw or closed ~= true then
+		os.remove(tmp)
+		return false, "temporary"
+	end
 
 	local out = sys.exec(string.format("%s checkpw %s 2>/dev/null", HELPER, tmp))
 	os.remove(tmp)
 
-	return out:match("^ok") ~= nil
+	return out and out:match("^ok") ~= nil
 end
 
 local function field(name)
@@ -113,27 +140,52 @@ local function handle_post()
 
 	local action = field("action")
 	if not action then return nil, nil end
+	if action ~= "gen" and action ~= "claim" and action ~= "revoke" and action ~= "savekeys" then
+		return nil, nil
+	end
 
-	if not check_password(field("password")) then
+	local password_ok, password_error = check_password(field("password"))
+	if password_error == "temporary" then
+		return "pwtempfailed", nil
+	end
+	if not password_ok then
 		return "badpw", nil
 	end
 
 	if action == "gen" then
-		run("gen")
+		if not run_successfully("gen") then return "actionfailed", nil end
 		return "generated", nil
 	elseif action == "claim" then
-		local key = run("claim")
-		if key == "" then return "nopending", nil end
+		local output = run_claim()
+		if output == "" or output:match("^no pending key") then
+			return "nopending", nil
+		end
+		local marker = "\nclaimed\n"
+		local marker_at = output:find(marker, 1, true)
+		if not marker_at or marker_at + #marker - 1 ~= #output then
+			return "actionfailed", nil
+		end
+		local key = output:sub(1, marker_at)
+		if not key:match("^-----BEGIN OPENSSH PRIVATE KEY-----") then
+			return "actionfailed", nil
+		end
 		return "claimed", key
 	elseif action == "revoke" then
-		run("revoke")
+		if not run_successfully("revoke") then return "actionfailed", nil end
 		return "revoked", nil
 	elseif action == "savekeys" then
 		local body = field("keys") or ""
 		local p = io.popen(HELPER .. " setkeys >/dev/null 2>&1", "w")
 		if not p then return "badkeys", nil end
-		p:write(body)
-		p:close()
+		local wrote = p:write(body)
+		if not wrote then
+			p:close()
+			return "badkeys", nil
+		end
+		local ok, why, code = p:close()
+		if ok ~= true or (why == "exit" and code ~= 0) then
+			return "badkeys", nil
+		end
 		return "saved", nil
 	end
 	return nil, nil

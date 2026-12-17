@@ -1,12 +1,29 @@
 msgid ""
 msgstr ""
 "Content-Type: text/plain; charset=UTF-8\n"
+"PO-Revision-Date: 2026-12-17 20:00+0800\n"
+"Last-Translator: luci-app-device-key contributors\n"
+"Language-Team: Simplified Chinese\n"
+"MIME-Version: 1.0\n"
 "Project-Id-Version: luci-app-device-key\n"
 "Language: zh_Hans\n"
+"Content-Transfer-Encoding: 8bit\n"
 "Plural-Forms: nplurals=1; plural=0;\n"
 
 msgid "Device SSH Keys"
 msgstr "设备 SSH 密钥"
+
+msgid "On-device key management"
+msgstr "设备本地密钥管理"
+
+msgid "A unique SSH identity for this router. The private key stays in RAM until you claim it once."
+msgstr "为这台路由器生成独立 SSH 身份；领取前，私钥仅暂存在内存中。"
+
+msgid "Current state"
+msgstr "当前状态"
+
+msgid "Key overview"
+msgstr "密钥概览"
 
 msgid "A new key pair was generated. Claim the private key now."
 msgstr "已生成新的密钥对，请立即领取私钥。"
@@ -28,6 +45,12 @@ msgstr "设备上没有待领取的私钥。"
 
 msgid "Could not update authorized_keys."
 msgstr "无法写入 authorized_keys。"
+
+msgid "Could not securely prepare the password check."
+msgstr "无法安全准备密码校验。"
+
+msgid "The operation failed. Check available storage and system logs."
+msgstr "操作失败，请检查存储空间和系统日志。"
 
 msgid "Private key (shown once)"
 msgstr "私钥（仅显示一次）"
