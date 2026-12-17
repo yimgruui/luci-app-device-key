@@ -63,8 +63,8 @@ apk add --allow-untrusted luci-app-device-key-*.apk luci-i18n-device-key-zh-cn-*
 
 ### 0. 先设置 root 密码
 
-所有写操作都会校验 root 密码。**如果 root 密码为空，校验会直接放行**，这个页面就失去了
-二次确认的意义。所以先设一个强密码，再使用本插件。
+所有写操作都会校验 root 密码。**空 root 密码不会放行**，请先设置强密码再使用本插件。
+密码校验支持 shadow 中的 `$1$`、`$5$`、`$6$` 格式（SHA-256/512 rounds 参数也支持）；系统使用其他哈希格式时，写操作会拒绝，避免误把校验失败当成认证成功。
 
 ### 1. 生成
 
@@ -131,8 +131,9 @@ uci commit dropbear
 | 私钥存储 | 只写 `/tmp/device-key`（tmpfs），领取即删，不写闪存 |
 | 私钥传输 | 只在 LuCI 响应里出现一次；helper 不写日志、不调用外部服务 |
 | 操作确认 | 生成/领取/吊销/保存公钥都重新校验 root 密码 |
-| 密码处理 | 写入 0600 临时文件，helper 读完立即删除，不保存明文 |
+| 密码处理 | 使用排他创建的 0600 临时文件，helper 读完立即删除；密码不进入命令行 |
 | 公钥隔离 | 只删除带 `device-key@` 注释的行，手动公钥保留 |
+| 文件更新 | 临时文件校验成功后原子替换 `authorized_keys`，避免写入中断造成半文件 |
 | 登录端口 | 读 dropbear 的 `Port`，默认 22，不硬编码 |
 
 边界：
@@ -177,6 +178,7 @@ device-key fingerprint    # 本机公钥指纹
 | 现象 | 处理 |
 |---|---|
 | 页面提示密码错误 | 输的是 **root 登录密码**，不是 LuCI 会话；确认 root 密码已设置 |
+| 密码正确但仍提示错误 | 检查 `/etc/shadow` 是否使用 `$1$`、`$5$` 或 `$6$` 哈希；其他格式当前不支持 |
 | 生成失败 | 确认 `openssh-keygen` 已安装、`/tmp` 可写、磁盘没满 |
 | 领取提示 `no pending key` | 私钥已领取或设备重启过；重新生成 |
 | 新私钥登录被拒 | 确认 `authorized_keys` 含新公钥、权限 600、dropbear 已 reload、端口正确 |
@@ -202,6 +204,16 @@ make package/luci-app-device-key/compile V=s
 ```
 
 或推 `v*` tag，由 GitHub Actions 同时构建 ipk（24.10.8）与 apk（25.12.6）。
+
+## 测试
+
+在 Linux 主机上运行 helper 回归测试（需要 POSIX shell、`openssl passwd` 和常见基础命令）：
+
+```sh
+sh tests/test-device-key.sh
+```
+
+测试使用临时目录替换设备路径，不会读写主机的 `/etc/shadow`、`/etc/dropbear` 或 `/tmp/device-key`。
 
 ## 许可
 

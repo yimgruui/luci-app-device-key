@@ -2,8 +2,13 @@ name: Build and Release luci-app-device-key
 
 on:
   push:
+    branches:
+      - main
     tags:
       - 'v*'
+  pull_request:
+    branches:
+      - main
   workflow_dispatch:
     inputs:
       publish_release:
@@ -12,16 +17,51 @@ on:
         type: boolean
         default: false
 permissions:
-  contents: write
+  contents: read
 
 concurrency:
   group: release-${{ github.ref }}
   cancel-in-progress: false
 
 jobs:
+  test:
+    name: Regression tests
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Checkout source
+        uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+
+      - name: Install test tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends lua5.1 openssl gettext
+
+      - name: Run syntax and regression checks
+        run: |
+          set -eu
+          sh -n root/usr/sbin/device-key
+          sh -n tests/test-device-key.sh
+          sh tests/test-device-key.sh
+          luac5.1 -p luasrc/controller/device_key.lua
+          msgfmt --check -o /dev/null po/zh_Hans/luci-app-device-key.po
+          if [ "$GITHUB_EVENT_NAME" = "pull_request" ]; then
+            git diff --check "origin/${GITHUB_BASE_REF}...HEAD"
+          else
+            git diff --check "${GITHUB_SHA}^" "$GITHUB_SHA"
+          fi
+
   build:
     name: Build ${{ matrix.format }} - OpenWrt ${{ matrix.version }}
     runs-on: ubuntu-24.04
+    needs: test
+    if: >-
+      ${{
+        (github.event_name == 'push' && startsWith(github.ref, 'refs/tags/')) ||
+        github.event_name == 'workflow_dispatch' ||
+        github.event_name == 'pull_request'
+      }}
     strategy:
       fail-fast: false
       matrix:
@@ -194,6 +234,8 @@ jobs:
     name: Publish GitHub Release
     runs-on: ubuntu-24.04
     needs: build
+    permissions:
+      contents: write
     if: >-
       ${{
         (github.event_name == 'push' && startsWith(github.ref, 'refs/tags/')) ||
@@ -267,6 +309,8 @@ jobs:
             printf '%s\n' "- 密钥对由设备本地 ssh-keygen 生成，不经过构建机、不预置到固件"
             printf '%s\n' "- 私钥只存在 tmpfs，领取一次后删除，之后无法再次导出"
             printf '%s\n' "- 生成 / 领取 / 吊销 / 保存公钥在页面上都要重新校验 root 密码"
+            printf '%s\n' "- 密码临时文件排他创建，公钥列表原子替换，失败操作不再提示成功"
+            printf '%s\n' "- root 密码哈希支持 SHA-256/512 rounds，并对不支持的格式 fail closed"
             printf '%s\n' "- 只清理带 device-key@ 注释的行，手动公钥不受影响"
             printf '%s\n' "- SSH 端口按 dropbear 配置显示，不写死 22"
             printf '%s\n\n' "- 状态 fresh / pending / claimed / active 可见"
@@ -288,7 +332,7 @@ jobs:
             printf '装好后刷新 LuCI，菜单在「系统 → 管理权 → 设备 SSH 密钥」。简体中文在单独的 i18n 包里。\n\n'
 
             printf '### 使用顺序\n\n'
-            printf '1. 先设置强 root 密码（空密码会让密码校验直接放行）。\n'
+            printf '1. 先设置强 root 密码（空密码不会放行；仅支持 `$1$`、`$5$`、`$6$` 格式）。\n'
             printf '2. 「生成新密钥对」→ 输 root 密码。\n'
             printf '3. 「显示一次私钥」→ 保存到本地并 `chmod 600`。\n'
             printf '4. 用新私钥成功登录一次，再关闭 dropbear 密码登录。\n'
