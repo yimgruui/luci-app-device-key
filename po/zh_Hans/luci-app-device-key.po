@@ -13,18 +13,6 @@ msgstr ""
 msgid "Device SSH Keys"
 msgstr "设备 SSH 密钥"
 
-msgid "On-device key management"
-msgstr "设备本地密钥管理"
-
-msgid "A unique SSH identity for this router. The private key stays in RAM until you claim it once."
-msgstr "为这台路由器生成独立 SSH 身份；领取前，私钥仅暂存在内存中。"
-
-msgid "Current state"
-msgstr "当前状态"
-
-msgid "Key overview"
-msgstr "密钥概览"
-
 msgid "A new key pair was generated. Claim the private key now."
 msgstr "已生成新的密钥对，请立即领取私钥。"
 
